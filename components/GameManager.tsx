@@ -1,5 +1,5 @@
 
-import React, { useState } from 'react';
+import React from 'react';
 import { GameState, Phase, NightSubPhase, Role } from '../types';
 
 interface GameManagerProps {
@@ -43,6 +43,11 @@ const GameManager: React.FC<GameManagerProps> = ({
 
     if (isOurTurn) {
       const targets = gameState.players.filter(p => p.isAlive && p.id !== currentPlayer.id);
+      const currentTargetId = 
+        gameState.nightSubPhase === NightSubPhase.MAFIA_TURN ? gameState.nightActions.mafiaTarget :
+        gameState.nightSubPhase === NightSubPhase.DOCTOR_TURN ? gameState.nightActions.doctorTarget :
+        gameState.nightActions.detectiveTarget;
+
       return (
         <div className="space-y-4">
           <div className="flex justify-between items-center px-1">
@@ -60,16 +65,24 @@ const GameManager: React.FC<GameManagerProps> = ({
               <button 
                 key={p.id}
                 onClick={() => handleNightAction(p.id)}
-                className="py-2.5 px-3 bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 rounded-lg text-xs transition-all flex items-center justify-between"
+                className={`py-2.5 px-3 border rounded-lg text-xs transition-all flex items-center justify-between ${
+                  currentTargetId === p.id 
+                  ? 'bg-red-600 border-red-500 text-white shadow-lg' 
+                  : 'bg-zinc-800 hover:bg-zinc-700 border-zinc-700 text-zinc-100'
+                }`}
               >
                 <span>{p.name}</span>
-                <i className="fa-solid fa-crosshairs opacity-30"></i>
+                <i className={`fa-solid ${currentTargetId === p.id ? 'fa-check-circle' : 'fa-crosshairs opacity-30'}`}></i>
               </button>
             ))}
             {gameState.nightSubPhase === NightSubPhase.DOCTOR_TURN && (
                <button 
                 onClick={() => handleNightAction(currentPlayer.id)}
-                className="py-2.5 px-3 bg-red-900/20 hover:bg-red-900/40 border border-red-900/50 rounded-lg text-xs transition-all text-red-100"
+                className={`py-2.5 px-3 border rounded-lg text-xs transition-all ${
+                  currentTargetId === currentPlayer.id 
+                  ? 'bg-red-600 border-red-500 text-white shadow-lg' 
+                  : 'bg-red-900/20 hover:bg-red-900/40 border-red-900/50 text-red-100'
+                }`}
               >
                 Save Yourself
               </button>

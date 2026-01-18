@@ -1,3 +1,4 @@
+
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { 
   Player, Role, Phase, NightSubPhase, Message, GameState, GameMode, GameSettings, UserProfile, MissionType, MessageFilter 
@@ -5,6 +6,7 @@ import {
 import { ROLE_GOALS, AVATARS, SYSTEM_ID, WIN_REWARD, DAILY_REWARD, AVATAR_DATA, generateDailyMissions, MAPS_DATA } from './constants';
 import { getCPUDecision, getCPUMessage, getGameNarration } from './services/geminiService';
 import { billingService } from './services/billingService';
+import { audioService } from './services/audioService';
 import GameManager from './components/GameManager';
 import PlayerCard from './components/PlayerCard';
 import Lobby from './components/Lobby';
@@ -23,6 +25,7 @@ const App: React.FC = () => {
   const [ahUpdateAnimate, setAhUpdateAnimate] = useState(false);
   const [adSequenceActive, setAdSequenceActive] = useState(false);
   const [isChatOpen, setIsChatOpen] = useState(true);
+  const [isMuted, setIsMuted] = useState(audioService.getMuteState());
   
   const [pendingGame, setPendingGame] = useState<{settings: GameSettings, userName: string, participants?: {name: string, avatar: string}[]} | null>(null);
   const [showBecomeMafiaChoice, setShowBecomeMafiaChoice] = useState(false);
@@ -42,9 +45,14 @@ const App: React.FC = () => {
     return initialProfile;
   });
 
-  // Billing initialization and purchase restoration on start
+  const toggleMute = () => {
+    const newState = audioService.toggleMute();
+    setIsMuted(newState);
+  };
+
+  // Billing and Audio initialization
   useEffect(() => {
-    const initBilling = async () => {
+    const initServices = async () => {
       const initialized = await billingService.initialize();
       if (initialized) {
         const owned = await billingService.restorePurchases();
@@ -55,7 +63,7 @@ const App: React.FC = () => {
         }));
       }
     };
-    initBilling();
+    initServices();
   }, []);
 
   useEffect(() => {
@@ -92,6 +100,13 @@ const App: React.FC = () => {
   const stateRef = useRef(gameState);
   useEffect(() => { stateRef.current = gameState; }, [gameState]);
 
+  // Audio Trigger: Phase Transitions
+  useEffect(() => {
+    if (gameState.phase === Phase.NIGHT) {
+      audioService.play('night');
+    }
+  }, [gameState.phase, gameState.nightSubPhase]);
+
   const chatEndRef = useRef<HTMLDivElement>(null);
 
   const triggerAHAnimation = () => {
@@ -125,7 +140,6 @@ const App: React.FC = () => {
     }
   };
 
-  // One-time IAP Purchase handlers for Google Play
   const handleIAPurchase = async (productId: string) => {
     const success = await billingService.purchase(productId);
     if (success) {
@@ -134,7 +148,6 @@ const App: React.FC = () => {
         isAdFree: productId === 'remove_ads' ? true : prev.isAdFree,
         mafiaFriendsUnlocked: productId === 'mafia_friends' ? true : prev.mafiaFriendsUnlocked
       }));
-      // Optional: Logic to immediately skip ad sequences if remove_ads was purchased
       if (productId === 'remove_ads') {
         setAdSequenceActive(false);
       }
@@ -234,7 +247,7 @@ const App: React.FC = () => {
       getGameNarration(news).then(narration => addMessage(narration));
 
       if (!checkWinConditions(updatedPlayers)) {
-        addMessage("Night falls. Actors, prepare for your roles.");
+        addMessage("Night falls upon the fortress. Mafia, identify your target.");
         return {
           ...prev,
           players: updatedPlayers,
@@ -246,7 +259,7 @@ const App: React.FC = () => {
           cpuChatCounts: {}
         };
       } else {
-        return { ...prev, players: updatedPlayers, votes: {} };
+        return { ...prev, players: updatedPlayers, votes: {}, phase: Phase.GAME_OVER };
       }
     });
   }, [checkWinConditions, addMessage]);
@@ -289,7 +302,10 @@ const App: React.FC = () => {
       const actions = { ...prev.nightActions };
       if (prev.nightSubPhase === NightSubPhase.MAFIA_TURN) actions.mafiaTarget = targetId;
       if (prev.nightSubPhase === NightSubPhase.DOCTOR_TURN) actions.doctorTarget = targetId;
-      if (prev.nightSubPhase === NightSubPhase.DETECTIVE_TURN) actions.detectiveTarget = targetId;
+      if (prev.nightSubPhase === NightSubPhase.DETECTIVE_TURN) {
+        actions.detectiveTarget = targetId;
+        audioService.play('suspect');
+      }
       return { ...prev, nightActions: actions };
     });
     handleNightTransition();
@@ -371,6 +387,7 @@ const App: React.FC = () => {
   };
 
   const handleLobbyStart = (settings: GameSettings, userName: string, participants: {name: string, avatar: string}[] = []) => {
+    audioService.initialize(); // Unlock audio context on start
     setPendingGame({ settings, userName, participants });
     setShowBecomeMafiaChoice(true);
   };
@@ -444,8 +461,12 @@ const App: React.FC = () => {
           killedPlayerId = mafiaTarget;
           const targetPlayer = gameState.players.find(p => p.id === killedPlayerId);
           news += ` ${targetPlayer?.name} was eliminated during the darkness.`;
+          audioService.play('kill');
         } else {
           news += " An eerie silence filled the night. No one was harmed.";
+          if (mafiaTarget && mafiaTarget === doctorTarget) {
+            audioService.play('save');
+          }
         }
 
         const selfPlayer = gameState.players.find(p => p.isSelf);
@@ -472,7 +493,7 @@ const App: React.FC = () => {
           }));
           setIsChatOpen(true); 
         } else {
-          setGameState(prev => ({ ...prev, players: updatedPlayers }));
+          setGameState(prev => ({ ...prev, players: updatedPlayers, phase: Phase.GAME_OVER }));
         }
       };
       resolveNight();
@@ -480,7 +501,6 @@ const App: React.FC = () => {
   }, [gameState.phase, gameState.nightActions, addMessage, gameState.players, checkWinConditions]);
 
   const resetGame = () => {
-    // If remove_ads purchased, skip the ad sequence entirely
     if (!userProfile.isAdFree) setAdSequenceActive(true);
     else setMode(null);
     setGameState({
@@ -495,7 +515,7 @@ const App: React.FC = () => {
 
   if (!mode && !adSequenceActive) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center p-4 overflow-hidden relative">
+      <div className="min-h-screen flex flex-col items-center justify-center p-4 overflow-hidden relative" onClick={() => audioService.initialize()}>
         <div className="castle-background"></div>
         <div className="moonlight"></div>
         <div className="dark-vignette"></div>
@@ -511,6 +531,9 @@ const App: React.FC = () => {
               <AHBadge balance={userProfile.ahBalance} animate={ahUpdateAnimate} />
            </div>
            <div className="flex items-center gap-4">
+              <button onClick={toggleMute} className="w-12 h-12 rounded-full bg-black/60 border border-zinc-800 flex items-center justify-center text-zinc-400 hover:text-white transition-all shadow-xl hover:scale-110">
+                <i className={`fa-solid ${isMuted ? 'fa-volume-xmark' : 'fa-volume-high'} text-xl`}></i>
+              </button>
               <button onClick={() => setShowStore(true)} className="w-12 h-12 rounded-full bg-black/60 border border-zinc-800 flex items-center justify-center text-red-600 hover:text-red-400 transition-all shadow-xl hover:scale-110">
                 <i className="fa-solid fa-store text-xl"></i>
               </button>
@@ -558,7 +581,7 @@ const App: React.FC = () => {
   if (gameState.phase === Phase.LOBBY && mode) return <Lobby mode={mode} userProfile={userProfile} onStart={handleLobbyStart} onCancel={() => setMode(null)} onUpdateProfile={setUserProfile} />;
 
   return (
-    <div className="min-h-screen bg-black text-white font-sans relative overflow-hidden">
+    <div className="min-h-screen bg-black text-white font-sans relative overflow-hidden flex flex-col">
       <div className="castle-background opacity-40 grayscale pointer-events-none"></div>
       <div className="moonlight opacity-50"></div>
       <div className="dark-vignette"></div>
@@ -575,7 +598,7 @@ const App: React.FC = () => {
         />
       )}
 
-      <div className="relative z-[50] p-4 flex justify-between items-center border-b border-zinc-800/50 bg-black/60 backdrop-blur-md">
+      <div className="relative z-[50] p-4 flex justify-between items-center border-b border-zinc-800/50 bg-black/60 backdrop-blur-md shrink-0">
         <div className="flex items-center gap-4">
           <button onClick={resetGame} className="text-zinc-600 hover:text-white transition-colors">
             <i className="fa-solid fa-house"></i>
@@ -585,14 +608,21 @@ const App: React.FC = () => {
             <p className="text-[10px] text-zinc-500 uppercase font-bold">{currentMap.name}</p>
           </div>
         </div>
-        <AHBadge balance={userProfile.ahBalance} animate={ahUpdateAnimate} />
+        <div className="flex items-center gap-4">
+          <button onClick={toggleMute} className="text-zinc-500 hover:text-white transition-colors">
+            <i className={`fa-solid ${isMuted ? 'fa-volume-xmark' : 'fa-volume-high'}`}></i>
+          </button>
+          <AHBadge balance={userProfile.ahBalance} animate={ahUpdateAnimate} />
+        </div>
       </div>
 
-      <div className="relative z-[50] max-w-6xl mx-auto p-4 md:p-8 grid grid-cols-1 lg:grid-cols-12 gap-8 h-[calc(100vh-80px)] overflow-hidden">
-        <div className="lg:col-span-7 overflow-y-auto pr-2 custom-scrollbar space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="relative z-[50] max-w-6xl w-full mx-auto p-2 md:p-8 flex flex-col lg:grid lg:grid-cols-12 gap-4 lg:gap-8 flex-1 min-h-0 overflow-hidden">
+        <div className="h-1/3 lg:h-full lg:col-span-7 overflow-y-auto pr-2 custom-scrollbar space-y-4 shrink-0 lg:shrink">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 lg:gap-4">
             {gameState.players.map(p => (
-              <PlayerCard key={p.id} player={p} isTargeted={gameState.votes[currentPlayer?.id || ''] === p.id || (gameState.phase === Phase.NIGHT && gameState.nightActions.mafiaTarget === p.id)} onClick={() => {
+              <PlayerCard key={p.id} player={p} 
+                isTargeted={gameState.phase === Phase.VOTING && gameState.votes[currentPlayer?.id || ''] === p.id} 
+                onClick={() => {
                   if (gameState.phase === Phase.VOTING && currentPlayer?.isAlive && p.isAlive && p.id !== currentPlayer.id) handlePlayerVote(p.id);
                 }}
               />
@@ -600,18 +630,19 @@ const App: React.FC = () => {
           </div>
         </div>
 
-        <div className="lg:col-span-5 flex flex-col gap-6 overflow-hidden">
-          <div className="bg-black/80 border border-zinc-800/80 p-6 rounded-[2.5rem] shadow-xl backdrop-blur-md ring-1 ring-white/5">
+        <div className="h-2/3 lg:h-full lg:col-span-5 flex flex-col gap-4 lg:gap-6 flex-1 min-h-0">
+          <div className="bg-black/80 border border-zinc-800/80 p-4 lg:p-6 rounded-[1.5rem] lg:rounded-[2.5rem] shadow-xl backdrop-blur-md ring-1 ring-white/5 shrink-0">
              <GameManager gameState={gameState} handleNightAction={handleNightAction} handleSpeech={handleSpeechInput} addMessage={addMessage} handleNightTransition={handleNightTransition} />
           </div>
           
-          <div className={`flex-1 transition-all duration-700 bg-black/98 border-2 border-zinc-700 rounded-[2rem] flex flex-col overflow-hidden shadow-2xl backdrop-blur-xl ${!isChatOpen ? 'opacity-50 h-32' : ''}`}>
-            <div className="p-4 border-b border-zinc-800 bg-zinc-950 flex justify-between items-center cursor-pointer" onClick={() => setIsChatOpen(!isChatOpen)}>
-               <span className="text-[13px] font-black uppercase tracking-[0.2em] text-zinc-100">Frequency Buffer {gameState.phase === Phase.DISCUSSION ? `(${gameState.discussionTimer}s)` : ''}</span>
+          <div className={`flex-1 flex flex-col transition-all duration-700 bg-black/98 border-2 border-zinc-700 rounded-[1.5rem] lg:rounded-[2rem] overflow-hidden shadow-2xl backdrop-blur-xl ${!isChatOpen ? 'opacity-50 h-16 lg:h-32' : 'min-h-[250px]'}`}>
+            <div className="p-3 lg:p-4 border-b border-zinc-800 bg-zinc-950 flex justify-between items-center cursor-pointer shrink-0" onClick={() => setIsChatOpen(!isChatOpen)}>
+               <span className="text-[11px] lg:text-[13px] font-black uppercase tracking-[0.2em] text-zinc-100">Frequency Buffer {gameState.phase === Phase.DISCUSSION ? `(${gameState.discussionTimer}s)` : ''}</span>
                <i className={`fa-solid ${isChatOpen ? 'fa-chevron-down' : 'fa-chevron-up'} text-xs text-red-600`}></i>
             </div>
+            
             {isChatOpen && (
-              <div className="flex-1 overflow-y-auto p-6 space-y-8 custom-scrollbar bg-black">
+              <div className="flex-1 overflow-y-auto p-3 lg:p-6 space-y-4 lg:space-y-8 custom-scrollbar bg-black min-h-0">
                  {gameState.messages
                    .filter(m => {
                      if (messageFilter === 'All') return true;
@@ -620,12 +651,12 @@ const App: React.FC = () => {
                      return true;
                    })
                    .map(m => (
-                   <div key={m.id} className={`animate-in slide-in-from-left-2 duration-300 ${m.senderId === SYSTEM_ID ? 'bg-red-950/40 p-6 rounded-2xl border-l-8 border-red-700' : 'bg-zinc-900/40 p-5 rounded-2xl border border-zinc-700/60 shadow-lg'}`}>
-                      <div className="flex items-center gap-2 mb-3">
-                        <span className={`text-[14px] font-black uppercase tracking-widest ${m.senderId === SYSTEM_ID ? 'text-red-500' : 'text-zinc-200'}`}>{m.senderName}</span>
-                        {m.isPrivate && <span className="text-[10px] bg-red-900 text-white px-3 py-1 rounded-full uppercase font-black tracking-tighter">Private</span>}
+                   <div key={m.id} className={`animate-in slide-in-from-left-2 duration-300 ${m.senderId === SYSTEM_ID ? 'bg-red-950/40 p-4 lg:p-6 rounded-2xl border-l-4 lg:border-l-8 border-red-700' : 'bg-zinc-900/40 p-3 lg:p-5 rounded-2xl border border-zinc-700/60 shadow-lg'}`}>
+                      <div className="flex items-center gap-2 mb-2 lg:mb-3">
+                        <span className={`text-[10px] lg:text-[14px] font-black uppercase tracking-widest ${m.senderId === SYSTEM_ID ? 'text-red-500' : 'text-zinc-200'}`}>{m.senderName}</span>
+                        {m.isPrivate && <span className="text-[8px] lg:text-[10px] bg-red-900 text-white px-2 lg:py-1 rounded-full uppercase font-black tracking-tighter">Private</span>}
                       </div>
-                      <p className={`text-[20px] leading-[1.6] drop-shadow-md font-bold ${m.isSpeech ? 'text-white' : 'text-zinc-50'}`}>{m.text}</p>
+                      <p className={`text-[14px] lg:text-[20px] leading-[1.6] drop-shadow-md font-bold ${m.isSpeech ? 'text-white' : 'text-zinc-50'}`}>{m.text}</p>
                    </div>
                  ))}
                  <div ref={chatEndRef} />
@@ -633,21 +664,35 @@ const App: React.FC = () => {
             )}
             
             {gameState.phase === Phase.DISCUSSION && isChatOpen && (
-              <div className="p-6 border-t border-zinc-800 bg-black">
-                <input 
-                  type="text" 
-                  placeholder="Intercept frequency..."
-                  className="w-full bg-zinc-900 border-2 border-zinc-800 p-5 rounded-2xl focus:border-red-600 transition-all text-white text-lg font-bold placeholder:text-zinc-600"
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      const input = e.target as HTMLInputElement;
+              <div className="p-3 lg:p-6 border-t border-zinc-800 bg-black shrink-0">
+                <div className="flex gap-2">
+                  <input 
+                    type="text" 
+                    placeholder="Intercept frequency..."
+                    className="flex-1 bg-zinc-900 border-2 border-zinc-800 p-3 lg:p-5 rounded-xl lg:rounded-2xl focus:border-red-600 transition-all text-white text-sm lg:text-lg font-bold placeholder:text-zinc-600"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        const input = e.target as HTMLInputElement;
+                        if (input.value.trim()) {
+                          handleSpeechInput(input.value.trim());
+                          input.value = '';
+                        }
+                      }
+                    }}
+                  />
+                  <button 
+                    onClick={(e) => {
+                      const input = (e.currentTarget.previousSibling as HTMLInputElement);
                       if (input.value.trim()) {
                         handleSpeechInput(input.value.trim());
                         input.value = '';
                       }
-                    }
-                  }}
-                />
+                    }}
+                    className="bg-red-700 hover:bg-red-800 text-white px-4 lg:px-6 rounded-xl lg:rounded-2xl transition-all active:scale-95 flex items-center justify-center lg:hidden"
+                  >
+                    <i className="fa-solid fa-paper-plane"></i>
+                  </button>
+                </div>
               </div>
             )}
           </div>
