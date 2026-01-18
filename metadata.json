@@ -1,0 +1,8 @@
+{
+  "name": "Mafia: The City Of Chronicles",
+  "description": "A high-stakes social deduction game featuring Mafia, Doctors, and Detectives. Play against advanced AI or with friends in a turn-based battle of wits and deception.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ]
+}
