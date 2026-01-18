@@ -1,4 +1,3 @@
-
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { 
   Player, Role, Phase, NightSubPhase, Message, GameState, GameMode, GameSettings, UserProfile, MissionType, MessageFilter 
@@ -509,26 +508,9 @@ const App: React.FC = () => {
         <div className="glowing-eyes" style={{ top: '45%', right: '12%', animationDelay: '1.5s' }}></div>
         <div className="absolute top-8 left-0 right-0 z-50 px-8 flex justify-between items-start animate-in fade-in slide-in-from-top-4 duration-700">
            <div className="flex flex-col items-start">
-              <div className="flex items-center gap-3 bg-emerald-950/40 border border-emerald-500/30 p-4 rounded-[1.5rem] backdrop-blur-md shadow-lg group hover:scale-105 transition-transform cursor-default">
-                 <i className="fa-solid fa-kit-medical text-emerald-400 text-2xl group-hover:animate-pulse"></i>
-                 <div className="flex flex-col">
-                   <span className="text-[8px] text-emerald-500 font-black uppercase tracking-widest">Medical Supply</span>
-                   <span className="text-xs text-white font-serif italic">First Aid Kit</span>
-                 </div>
-              </div>
-              <div className="mt-4 flex flex-col">
-                <span className="text-[10px] text-red-600 font-black uppercase tracking-[0.4em]">Assassin's Honor</span>
-                <AHBadge balance={userProfile.ahBalance} animate={ahUpdateAnimate} className="mt-1" />
-              </div>
+              <AHBadge balance={userProfile.ahBalance} animate={ahUpdateAnimate} />
            </div>
-           <div className="flex flex-col items-end gap-4">
-              <div className="flex items-center gap-3 bg-zinc-950/60 border border-zinc-500/30 p-4 rounded-[1.5rem] backdrop-blur-md shadow-lg group hover:scale-105 transition-transform cursor-default">
-                 <div className="flex flex-col items-end">
-                   <span className="text-[8px] text-zinc-400 font-black uppercase tracking-widest">Standard Issue</span>
-                   <span className="text-xs text-white font-serif italic">Iron Hand</span>
-                 </div>
-                 <i className="fa-solid fa-gun text-zinc-300 text-2xl group-hover:rotate-12 transition-transform"></i>
-              </div>
+           <div className="flex items-center gap-4">
               <button onClick={() => setShowStore(true)} className="w-12 h-12 rounded-full bg-black/60 border border-zinc-800 flex items-center justify-center text-red-600 hover:text-red-400 transition-all shadow-xl hover:scale-110">
                 <i className="fa-solid fa-store text-xl"></i>
               </button>
